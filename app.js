@@ -297,12 +297,13 @@
     }
     (r.notes || []).forEach((n) => (h += `<div class="issue">${esc(n)}</div>`));
     if (!r.gaps.length && !(r.notes || []).length && !(r.rejected || []).length) h = '<div class="ok">已排滿，每班每天都有人。</div>' + h;
+    if (r.cut) h = `<div class="small"><b>人力不足，本月減休（應休 ${S.requiredRest} 天）：${r.cut}</b>。每人明細見「每人月休統計」。</div>` + h;
     if (r.gaps.length) h += capacityHtml();
     if (r.gaps.length) h += '<div class="small">缺人的日子，可以指定更多支援人員（N2 以上）、增加特約人員，或調高「支援每人最多」天數，再按自動排班。</div>';
     el.innerHTML = h;
   }
 
-  function runAuto(newSeed, incoming) {
+  function runAuto(newSeed) {
     S.staff.forEach((p) => { if (p.restAuto) { delete p.restDays; delete p.restAuto; } });
     if (newSeed) S.seed = (S.seed || 1) + 1;
     const n = nDays();
@@ -313,7 +314,7 @@
       const a = S.auto[p.id] || [];
       manual[p.id] = r.map((c, i) => (a[i] ? '' : c));
     });
-    const common = { lendTouched: S.lendTouched, year: S.year, month: S.month, staff: S.staff, requiredRest: S.requiredRest, holidays: S.holidays, params: { supportMaxDays: S.supportMax, coverage: CFG.coverage, requireSenior: CFG.requireSenior }, lendCode: CFG.lend, incoming };
+    const common = { lendTouched: S.lendTouched, year: S.year, month: S.month, staff: S.staff, requiredRest: S.requiredRest, holidays: S.holidays, params: { supportMaxDays: S.supportMax, coverage: CFG.coverage, requireSenior: CFG.requireSenior }, lendCode: CFG.lend };
     // 預假審核：特休優先，同類依登記先後；人力不足的預假被削減
     const pr = window.Solver.resolvePrebooks({ ...common, cells: manual, prebook: S.prebook });
     const res = window.Solver.autoSchedule({ ...common, cells: pr.cells, seed: S.seed });
@@ -380,7 +381,7 @@
   const jb = $('jointRun');
   if (jb) jb.onclick = async () => { const t = jb.textContent; jb.textContent = '排班中…'; jb.disabled = true; try { await runJoint(true, (m) => { jb.textContent = m; }); } catch (e) { const rep = $('autoReport'); if (rep) rep.innerHTML = `<div class="issue">排班發生錯誤：${esc(e && e.message || e)}</div>`; } finally { jb.textContent = t; jb.disabled = false; } };
   // 只排 3AB：不動 2A 的班表；2A 班表上已標「3AB」的日子算作 3AB 的借入人力
-  function run3AB() {
+  async function run3AB() {
     const n = nDays(), inc = {};
     const O = loadOther();
     if (O && O.staff && O.year === S.year && O.month === S.month) {
@@ -391,7 +392,40 @@
       if (O.incoming) { delete O.incoming; try { localStorage.setItem('miaoli-scheduler-2a-v1', JSON.stringify(O)); } catch (e) {} } // 之前聯合排班的借入人數已失效
     }
     S.incoming = inc;
-    runAuto(true, inc);
+    const b = $('run3AB'), label = b.textContent;
+    const locks = ['run3AB', 'autoRun', 'jointRun', 'autoClear', 'unit', 'month'].map($);
+    locks.forEach((el) => (el.disabled = true));
+    try { await runMin(inc, (m) => { b.textContent = m; }); }
+    catch (e) { $('autoReport').innerHTML = `<div class="issue">排班發生錯誤：${esc((e && e.message) || e)}</div>`; }
+    finally { b.textContent = label; locks.forEach((el) => (el.disabled = false)); }
+  }
+  // 只排本單位：每班最低人數優先，人力不足就減少本月休假
+  async function runMin(incoming, onProgress) {
+    S.staff.forEach((p) => { if (p.restAuto) { delete p.restDays; delete p.restAuto; } });
+    S.seed = (S.seed || 1) + 1;
+    const n = nDays(), manual = {};
+    S.staff.forEach((p) => { const a = S.auto[p.id] || []; manual[p.id] = rowOf0(p.id, n).map((c, i) => (a[i] ? '' : c)); });
+    const common = { lendTouched: S.lendTouched, year: S.year, month: S.month, staff: S.staff, requiredRest: S.requiredRest, holidays: S.holidays, params: { supportMaxDays: S.supportMax, coverage: CFG.coverage, requireSenior: CFG.requireSenior }, lendCode: CFG.lend, incoming };
+    const pr = window.Solver.resolvePrebooks({ ...common, cells: manual, prebook: S.prebook });
+    const plan = window.Solver.soloStart({ ...common, cells: pr.cells, seed: S.seed });
+    const t0 = Date.now();
+    while (!plan.done && !(plan.best && Date.now() - t0 > 90000)) {
+      onProgress(`排班中… 第 ${plan.t + 1} 次`);
+      await new Promise((r) => setTimeout(r, 30));
+      window.Solver.soloStep(plan);
+    }
+    const res = plan.best.r;
+    S.staff.forEach((p) => {
+      if (res.restDays[p.id] != null) { p.restDays = res.restDays[p.id]; p.restAuto = true; }
+      if (!res.cells[p.id]) return;
+      S.cells[p.id] = res.cells[p.id];
+      S.auto[p.id] = res.cells[p.id].map((c, i) => (!c || manual[p.id][i] ? 0 : ((pr.accepted[p.id] || [])[i]) ? 2 : 1));
+    });
+    S.autoReport = { gaps: res.gaps, supportUsage: res.supportUsage, lent: res.lent, notes: res.notes, rejected: pr.rejected };
+    const cut = {};
+    S.staff.forEach((p) => { if (p.restAuto && p.restDays < S.requiredRest) cut[p.restDays] = (cut[p.restDays] || 0) + 1; });
+    S.autoReport.cut = Object.keys(cut).map((d) => `實休 ${d} 天 ${cut[d]} 人`).join('、');
+    save(); render(false);
   }
   $('run3AB').onclick = () => {
     if (UNIT === '3AB') return run3AB();

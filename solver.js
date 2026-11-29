@@ -433,6 +433,106 @@
     }
     return plan;
   }
+  // 只排一個單位：每班最低人數優先。先照標準應休排；仍缺人（或沒有 N2 以上）的班別，
+  // 一次減休 1 天直到排滿。各班別最多差 2 天，最少休 8 天。
+  function soloStart(unit) { return { unit, lv: [{ D: 0, E: 0, N: 0 }], t: 0, atLevel: 0, round: null, best: null, done: false }; }
+  // 補缺：缺人的日子，讓當天休息的同班人員改上班（本月休假少 1 天；或改到她多出來的日子休）。
+  // 手動／預假的格子不動；不得新增其他違規；最少休 8 天；各人休假最多差 2 天。
+  function fillGaps(u, r) {
+    const core = u.staff.filter((p) => !p.extra && !p.support && r.cells[p.id]);
+    const SYS = ['例', '休息', '國定', '補休'];
+    const restOf = (p) => r.cells[p.id].filter((c) => R.MONTH_REST.includes(c)).length;
+    const faults = (p) => R.checkSchedule({ ...u, staff: [p], cells: r.cells, incoming: null }).filter((i) => !['coverage', 'monthly-rest', 'senior-mix'].includes(i.rule)).length;
+    const spare = (s, d) => core.filter((p) => p.shift === s && r.cells[p.id][d] === s).length + (((u.incoming || {})[s] || [])[d] || 0) > R.coverageNeed((u.params || {}).coverage, s, u.year, u.month, d + 1, u.holidays || []) && (!(u.params || {}).requireSenior || core.filter((p) => p.shift === s && r.cells[p.id][d] === s && R.SUPPORT_LEVELS.includes(p.level)).length > 1);
+    const manual = (p, d) => !!(u.cells[p.id] || [])[d];
+    let budget = 0;
+    // 找人補第 i 天；補完違規時，讓她改休另一天（那天缺人就再找下一位接手，最多連鎖 depth 次）
+    function fill(s, i, depth, used) {
+      const floor = Math.max(8, Math.max(...core.map(restOf)) - 2);
+      const cands = core.filter((p) => p.shift === s && SYS.includes(r.cells[p.id][i]) && !manual(p, i)).sort((a, b) => restOf(b) - restOf(a));
+      for (const p of cands) {
+        const row = r.cells[p.id], before = faults(p), was = row[i];
+        row[i] = s;
+        if (restOf(p) >= floor && faults(p) <= before) return true;
+        for (let d = 0; d < row.length; d++) {
+          if (d === i || used.has(d) || manual(p, d) || !(row[d] === s || row[d] === u.lendCode) || --budget < 0) continue;
+          const old = row[d], free = old === u.lendCode || spare(s, d);
+          row[d] = was;
+          if (restOf(p) >= 8 && faults(p) <= before) {
+            if (free) return true;
+            const senior = !(u.params || {}).requireSenior || core.some((q) => q.shift === s && r.cells[q.id][d] === s && R.SUPPORT_LEVELS.includes(q.level));
+            used.add(i);
+            if (depth > 0) {
+              const need = senior;
+              const snap = core.map((q) => r.cells[q.id].slice());
+              if (fill(s, d, depth - 1, used) && (need || core.some((q) => q.shift === s && r.cells[q.id][d] === s && R.SUPPORT_LEVELS.includes(q.level)))) { used.delete(i); return true; }
+              core.forEach((q, k) => snap[k].forEach((c, x) => (r.cells[q.id][x] = c)));
+            }
+            used.delete(i);
+          }
+          row[d] = old;
+        }
+        row[i] = was;
+      }
+      return false;
+    }
+    // 可上班人天本來就不夠的班別不做連鎖（補不滿，只會很慢）；每班另設總嘗試上限
+    const total = { D: 4000, E: 4000, N: 4000 };
+    const left = r.gaps.filter((g) => {
+      const before = (budget = Math.min(600, total[g.shift]));
+      const ok = fill(g.shift, g.day - 1, before > 0 ? 3 : 0, new Set());
+      total[g.shift] -= before - Math.max(0, budget);
+      return !ok;
+    });
+    r.gaps = left;
+    // 只排本單位時沒有人要借這些班：盡量改回休息，讓大家少扣休假（最多休到應休天數）
+    for (let moved = true; moved; ) {
+      moved = false;
+      core.slice().sort((a, b) => restOf(a) - restOf(b)).forEach((p) => {
+        if (moved || restOf(p) >= Math.min(u.requiredRest, Math.min(...core.map(restOf)) + 2)) return; // 各人最多差 2 天
+        const row = r.cells[p.id], before = faults(p);
+        for (let d = 0; d < row.length; d++) {
+          if (row[d] !== u.lendCode || manual(p, d)) continue;
+          row[d] = '休息';
+          if (faults(p) <= before) { moved = true; return; }
+          row[d] = u.lendCode;
+        }
+      });
+    }
+    r.lent = {};
+    core.forEach((p) => { const c = r.cells[p.id].filter((x) => isLend(x)).length; if (c) r.lent[p.id] = c; });
+  }
+  function soloStep(plan) { // 做一次嘗試；plan.done 表示結束，結果在 plan.best.r
+    const u = applyLevels([plan.unit], plan.lv)[0];
+    const r = autoSchedule({ ...u, seed: (plan.unit.seed || 1) + plan.t * 7, effort: plan.atLevel ? 2 : 3 });
+    if (plan.lv[0].D + plan.lv[0].E + plan.lv[0].N > 0 || plan.unit.requiredRest <= 8) fillGaps(u, r);
+    const issues = R.checkSchedule({ ...u, cells: r.cells, incoming: plan.unit.incoming });
+    const noSenior = issues.filter((i) => i.rule === 'senior-mix');
+    const failed = (r.notes || []).some((m) => /無法/.test(m));
+    const lv = { ...plan.lv[0] };
+    const x = { r, lv, score: (failed ? 1e9 : 0) + r.gaps.length * 1e6 + noSenior.length * 1e5 + (lv.D + lv.E + lv.N) * 100 + issues.filter((i) => i.rule !== 'coverage' && i.rule !== 'monthly-rest').length };
+    r.restDays = {};
+    u.staff.filter((p) => !p.extra).forEach((p) => {
+      const act = (r.cells[p.id] || []).filter((c) => R.MONTH_REST.includes(c)).length;
+      if (act !== u.requiredRest || p.restDays != null) r.restDays[p.id] = act;
+    });
+    if (!plan.round || x.score < plan.round.score) {
+      x.bad = WORK.filter((s) => r.gaps.some((g) => g.shift === s) || noSenior.some((i) => i.msg.includes(R.SHIFT_LABEL[s])));
+      plan.round = x;
+    }
+    if (!plan.best || x.score < plan.best.score) plan.best = x;
+    plan.t++; plan.atLevel++;
+    if (!r.gaps.length && !noSenior.length && !failed) { plan.done = true; return plan; }
+    if (plan.atLevel < 3) return plan; // 同一休假天數先換 3 種排法，再減休
+    const cap = Math.max(0, plan.unit.requiredRest - 8);
+    const next = { ...plan.lv[0] };
+    plan.round.bad.forEach((s) => (next[s] = Math.min(cap, next[s] + 1)));
+    const mx = Math.max(next.D, next.E, next.N);
+    WORK.forEach((s) => (next[s] = Math.max(next[s], mx - 2)));
+    if (JSON.stringify(next) === JSON.stringify(plan.lv[0])) { if (plan.atLevel >= 15) plan.done = true; return plan; } // 已減到下限：多換幾種排法再放棄
+    plan.lv = [next]; plan.atLevel = 0; plan.round = null;
+    return plan;
+  }
   function jointSchedule(units, opts) {
     // 多試幾個種子，挑缺人最少（其次違規最少）的結果；排滿或超過時間預算就結束
     opts = opts || {};
@@ -631,5 +731,5 @@
     return { cells, accepted, rejected };
   }
 
-  return { autoSchedule, jointSchedule, jointTry, jointStart, jointStep, resolvePrebooks, DEFAULTS, LEND };
+  return { autoSchedule, jointSchedule, jointTry, jointStart, jointStep, soloStart, soloStep, resolvePrebooks, DEFAULTS, LEND };
 });
