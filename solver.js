@@ -433,9 +433,56 @@
     }
     return plan;
   }
+  // 預假衝突（比照原規定）：特休優先，同類以先登記者優先，排在後面的先削減。
+  const byPriority = (a, b) => (a.code === b.code ? 0 : a.code === '特休' ? -1 : 1) || (a.at < b.at ? -1 : a.at > b.at ? 1 : 0) || a.idx - b.idx || a.day - b.day;
+  // 只排本單位用：某天某班「扣掉預假後的人數」低於最低人數（或沒有 N2 以上）才削減。休假天數不足由減休處理，不砍預假。
+  // 回傳的 cells 含所有人（包含特約）手動填的格子
+  function capPrebooks(input, prebook) {
+    const n = R.daysInMonth(input.year, input.month), P = input.params || {};
+    const cells = {}, reqs = [], rejected = [];
+    input.staff.forEach((p, idx) => {
+      const row = (cells[p.id] = normRow((input.cells || {})[p.id], n));
+      normRow((prebook || {})[p.id], n).forEach((c, i) => {
+        if ((c === '休假' || c === '特休') && !row[i] && !p.support) reqs.push({ p, id: p.id, name: p.name, idx, day: i + 1, code: c, at: p.prebookAt || input.requestedAt || '9999-12-31' });
+      });
+    });
+    reqs.sort(byPriority);
+    const accepted = [];
+    reqs.forEach((q) => {
+      const i = q.day - 1, s = q.p.shift;
+      const need = R.coverageNeed(P.coverage, s, input.year, input.month, q.day, input.holidays || []) - (((input.incoming || {})[s] || [])[i] || 0);
+      const can = input.staff.filter((p) => p.id !== q.id && p.shift === s && !p.support && (!cells[p.id][i] || cells[p.id][i] === s));
+      const senior = !P.requireSenior || can.some((p) => !p.extra && R.SUPPORT_LEVELS.includes(p.level));
+      if (can.length >= need && senior) { cells[q.id][i] = q.code; accepted.push(q); }
+      else rejected.push({ id: q.id, name: q.name, day: q.day, code: q.code });
+    });
+    return { cells, accepted, rejected };
+  }
   // 只排一個單位：每班最低人數優先。先照標準應休排；仍缺人（或沒有 N2 以上）的班別，
   // 一次減休 1 天直到排滿。各班別最多差 2 天，最少休 8 天。
-  function soloStart(unit) { return { unit, lv: [{ D: 0, E: 0, N: 0 }], t: 0, atLevel: 0, round: null, best: null, done: false }; }
+  // unit.prebook 有給時，由這裡審核預假
+  function soloStart(unit) {
+    let u = unit, accepted = [], rejected = [];
+    if (unit.prebook) { const c = capPrebooks(unit, unit.prebook); u = { ...unit, cells: c.cells }; delete u.prebook; accepted = c.accepted; rejected = c.rejected; }
+    return { unit: u, accepted, rejected, lv: [{ D: 0, E: 0, N: 0 }], t: 0, atLevel: 0, round: null, best: null, done: false };
+  }
+  // 減休到下限仍缺人：缺人當天同班有預假的，削減順位最後的一筆，再重排。回傳是否有削減
+  function cutPrebooks(plan, x) {
+    const cells = { ...plan.unit.cells }, cut = [];
+    const seen = new Set();
+    x.short.forEach((g) => {
+      if (seen.has(g.shift + g.day)) return;
+      seen.add(g.shift + g.day);
+      const q = plan.accepted.filter((a) => a.day === g.day && a.p.shift === g.shift && !cut.includes(a)).sort(byPriority).pop();
+      if (!q) return;
+      cut.push(q); cells[q.id] = cells[q.id].slice(); cells[q.id][q.day - 1] = '';
+    });
+    if (!cut.length) return false;
+    plan.unit = { ...plan.unit, cells };
+    plan.accepted = plan.accepted.filter((a) => !cut.includes(a));
+    plan.rejected = plan.rejected.concat(cut.map((q) => ({ id: q.id, name: q.name, day: q.day, code: q.code })));
+    return true;
+  }
   // 補缺：缺人的日子，讓當天休息的同班人員改上班（本月休假少 1 天；或改到她多出來的日子休）。
   // 手動／預假的格子不動；不得新增其他違規；最少休 8 天；各人休假最多差 2 天。
   function fillGaps(u, r) {
@@ -510,12 +557,15 @@
     const noSenior = issues.filter((i) => i.rule === 'senior-mix');
     const failed = (r.notes || []).some((m) => /無法/.test(m));
     const lv = { ...plan.lv[0] };
-    const x = { r, lv, score: (failed ? 1e9 : 0) + r.gaps.length * 1e6 + noSenior.length * 1e5 + (lv.D + lv.E + lv.N) * 100 + issues.filter((i) => i.rule !== 'coverage' && i.rule !== 'monthly-rest').length };
+    const x = { r, lv, score: (failed ? 1e9 : 0) + r.gaps.length * 1e6 + noSenior.length * 1e5 + plan.rejected.length * 1e4 + (lv.D + lv.E + lv.N) * 100 + issues.filter((i) => i.rule !== 'coverage' && i.rule !== 'monthly-rest').length };
     r.restDays = {};
     u.staff.filter((p) => !p.extra).forEach((p) => {
       const act = (r.cells[p.id] || []).filter((c) => R.MONTH_REST.includes(c)).length;
       if (act !== u.requiredRest || p.restDays != null) r.restDays[p.id] = act;
     });
+    x.accepted = plan.accepted.map((q) => ({ id: q.id, day: q.day }));
+    x.rejected = plan.rejected.slice();
+    x.short = r.gaps.concat(noSenior.map((i) => ({ day: i.day, shift: WORK.find((s) => i.msg.includes(R.SHIFT_LABEL[s])) })));
     if (!plan.round || x.score < plan.round.score) {
       x.bad = WORK.filter((s) => r.gaps.some((g) => g.shift === s) || noSenior.some((i) => i.msg.includes(R.SHIFT_LABEL[s])));
       plan.round = x;
@@ -529,7 +579,14 @@
     plan.round.bad.forEach((s) => (next[s] = Math.min(cap, next[s] + 1)));
     const mx = Math.max(next.D, next.E, next.N);
     WORK.forEach((s) => (next[s] = Math.max(next[s], mx - 2)));
-    if (JSON.stringify(next) === JSON.stringify(plan.lv[0])) { if (plan.atLevel >= 15) plan.done = true; return plan; } // 已減到下限：多換幾種排法再放棄
+    if (JSON.stringify(next) === JSON.stringify(plan.lv[0])) {
+      const hasPre = plan.accepted.length > 0;
+      if (plan.atLevel >= (hasPre ? 6 : 15)) {
+        if (cutPrebooks(plan, plan.round)) { plan.atLevel = 0; plan.round = null; }
+        else plan.done = true;
+      }
+      return plan;
+    } // 已減到下限：多換幾種排法再放棄
     plan.lv = [next]; plan.atLevel = 0; plan.round = null;
     return plan;
   }
@@ -731,5 +788,5 @@
     return { cells, accepted, rejected };
   }
 
-  return { autoSchedule, jointSchedule, jointTry, jointStart, jointStep, soloStart, soloStep, resolvePrebooks, DEFAULTS, LEND };
+  return { autoSchedule, jointSchedule, jointTry, jointStart, jointStep, capPrebooks, soloStart, soloStep, resolvePrebooks, DEFAULTS, LEND };
 });

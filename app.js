@@ -395,9 +395,53 @@
     const b = $('run3AB'), label = b.textContent;
     const locks = ['run3AB', 'autoRun', 'jointRun', 'autoClear', 'unit', 'month'].map($);
     locks.forEach((el) => (el.disabled = true));
-    try { await runMin(inc, (m) => { b.textContent = m; }); }
+    const progress = (m, sec) => {
+      b.textContent = m;
+      $('autoReport').innerHTML = `<div class="ok" role="status"><b style="font-size:20px">${m}</b><div class="small">${sec > 0 ? '最多再等 ' + sec + ' 秒，排好會提早結束。' : '正在等第一個結果。'}請不要關閉 App。</div></div>`;
+    };
+    progress(`排班中… 倒數 ${SOLO_BUDGET} 秒`, SOLO_BUDGET);
+    try { await runMin(inc, progress); }
     catch (e) { $('autoReport').innerHTML = `<div class="issue">排班發生錯誤：${esc((e && e.message) || e)}</div>`; }
     finally { b.textContent = label; locks.forEach((el) => (el.disabled = false)); }
+  }
+  // 在背景計算並倒數；時間到就採用目前最好的結果（還沒有任何結果則繼續等第一個）
+  const SOLO_BUDGET = 90;
+  function solveInBackground(unit, onProgress) {
+    const t0 = Date.now();
+    const left = () => Math.ceil(SOLO_BUDGET - (Date.now() - t0) / 1000);
+    return new Promise((resolve, reject) => {
+      let best = null, w = null, timer = null;
+      const finish = (err) => {
+        clearInterval(timer); if (w) w.terminate();
+        if (best) resolve(best); else reject(err || new Error('沒有排出結果'));
+      };
+      const tick = () => {
+        const s = left();
+        if (s <= 0 && best) return finish();
+        onProgress(s > 0 ? `排班中… 倒數 ${s} 秒` : `仍在排班… 已超過 ${-s} 秒`, s);
+      };
+      try { w = new Worker('worker.js'); } catch (e) { w = null; }
+      const inline = async () => { // 無法背景執行時（例如直接開檔案）：分段計算，倒數只在每次嘗試之間更新
+        try {
+          const plan = window.Solver.soloStart(unit);
+          while (!plan.done && !(plan.best && left() <= 0)) {
+            onProgress(`排班中… 倒數 ${Math.max(0, left())} 秒`, left());
+            await new Promise((r) => setTimeout(r, 30));
+            window.Solver.soloStep(plan); best = plan.best;
+          }
+          finish();
+        } catch (e) { finish(e); }
+      };
+      if (!w) { inline(); return; }
+      w.onmessage = (e) => {
+        if (e.data.best) { best = e.data.best; if (left() <= 0) finish(); }
+        if (e.data.done) finish();
+        if (e.data.error) finish(new Error(e.data.error));
+      };
+      w.onerror = (e) => { e.preventDefault(); w.terminate(); w = null; clearInterval(timer); if (best) finish(); else inline(); };
+      tick(); timer = setInterval(tick, 1000);
+      w.postMessage({ unit, budget: SOLO_BUDGET * 1000 });
+    });
   }
   // 只排本單位：每班最低人數優先，人力不足就減少本月休假
   async function runMin(incoming, onProgress) {
@@ -406,22 +450,16 @@
     const n = nDays(), manual = {};
     S.staff.forEach((p) => { const a = S.auto[p.id] || []; manual[p.id] = rowOf0(p.id, n).map((c, i) => (a[i] ? '' : c)); });
     const common = { lendTouched: S.lendTouched, year: S.year, month: S.month, staff: S.staff, requiredRest: S.requiredRest, holidays: S.holidays, params: { supportMaxDays: S.supportMax, coverage: CFG.coverage, requireSenior: CFG.requireSenior }, lendCode: CFG.lend, incoming };
-    const pr = window.Solver.resolvePrebooks({ ...common, cells: manual, prebook: S.prebook });
-    const plan = window.Solver.soloStart({ ...common, cells: pr.cells, seed: S.seed });
-    const t0 = Date.now();
-    while (!plan.done && !(plan.best && Date.now() - t0 > 90000)) {
-      onProgress(`排班中… 第 ${plan.t + 1} 次`);
-      await new Promise((r) => setTimeout(r, 30));
-      window.Solver.soloStep(plan);
-    }
-    const res = plan.best.r;
+    const best = await solveInBackground({ ...common, cells: manual, prebook: S.prebook, requestedAt: S.requestedAt, seed: S.seed }, onProgress);
+    const res = best.r;
+    const booked = new Set(best.accepted.map((q) => q.id + ':' + q.day));
     S.staff.forEach((p) => {
       if (res.restDays[p.id] != null) { p.restDays = res.restDays[p.id]; p.restAuto = true; }
       if (!res.cells[p.id]) return;
       S.cells[p.id] = res.cells[p.id];
-      S.auto[p.id] = res.cells[p.id].map((c, i) => (!c || manual[p.id][i] ? 0 : ((pr.accepted[p.id] || [])[i]) ? 2 : 1));
+      S.auto[p.id] = res.cells[p.id].map((c, i) => (!c || manual[p.id][i] ? 0 : booked.has(p.id + ':' + (i + 1)) ? 2 : 1));
     });
-    S.autoReport = { gaps: res.gaps, supportUsage: res.supportUsage, lent: res.lent, notes: res.notes, rejected: pr.rejected };
+    S.autoReport = { gaps: res.gaps, supportUsage: res.supportUsage, lent: res.lent, notes: res.notes, rejected: best.rejected };
     const cut = {};
     S.staff.forEach((p) => { if (p.restAuto && p.restDays < S.requiredRest) cut[p.restDays] = (cut[p.restDays] || 0) + 1; });
     S.autoReport.cut = Object.keys(cut).map((d) => `實休 ${d} 天 ${cut[d]} 人`).join('、');
