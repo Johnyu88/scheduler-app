@@ -13,6 +13,7 @@
   else root.Solver = factory(root.Rules);
 })(typeof self !== 'undefined' ? self : this, function (R) {
   const WORK = R.WORK;
+  const LABEL = { D: '白班', E: '小夜', N: '大夜' };
   const REST_CODES = R.MONTH_REST; // 計入應休天數的代碼
   const LEGAL = R.LEGAL_REST;
   const DEFAULTS = { maxConsecutive: 6, softStreak: 5, supportMaxDays: 6 };
@@ -565,9 +566,10 @@
     });
     x.accepted = plan.accepted.map((q) => ({ id: q.id, day: q.day }));
     x.rejected = plan.rejected.slice();
-    x.short = r.gaps.concat(noSenior.map((i) => ({ day: i.day, shift: WORK.find((s) => i.msg.includes(R.SHIFT_LABEL[s])) })));
+    if (noSenior.length) r.notes = (r.notes || []).filter((m) => !m.startsWith('沒有 N2')).concat('沒有 N2 以上人員的班次：' + noSenior.map((i) => `${u.month}/${i.day} ${LABEL[WORK.find((s) => i.msg.includes(LABEL[s]))]}`).join('、'));
+    x.short = r.gaps.concat(noSenior.map((i) => ({ day: i.day, shift: WORK.find((s) => i.msg.includes(LABEL[s])) })));
     if (!plan.round || x.score < plan.round.score) {
-      x.bad = WORK.filter((s) => r.gaps.some((g) => g.shift === s) || noSenior.some((i) => i.msg.includes(R.SHIFT_LABEL[s])));
+      x.bad = WORK.filter((s) => r.gaps.some((g) => g.shift === s) || noSenior.some((i) => i.msg.includes(LABEL[s])));
       plan.round = x;
     }
     if (!plan.best || x.score < plan.best.score) plan.best = x;
