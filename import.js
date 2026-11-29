@@ -151,6 +151,7 @@
       const o = byName[q.name];
       const p = o ? { ...o } : { id: 'x' + Date.now().toString(36) + i, name: q.name, level: q.level || 'N', support: q.support, prevShift: '' };
       if (p.restAuto) { delete p.restDays; delete p.restAuto; }
+      if (!sameMonth) delete p.prevStreak;
       if (q.level) p.level = q.level;
       p.shift = q.shift || p.shift || 'D';
       if (q.extra) p.extra = true;

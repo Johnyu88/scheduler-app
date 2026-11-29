@@ -190,14 +190,23 @@
     el.innerHTML = h;
   }
 
+  // 上月底連續上班 k 天，對應上個月的哪幾天
+  function prevRange(k) {
+    if (k == null) return '';
+    if (k === 0) return '月底休息';
+    const last = new Date(S.year, S.month - 1, 0), m = last.getMonth() + 1, d = last.getDate();
+    return k === 1 ? `${m}/${d}` : `${m}/${d - k + 1}–${d}`;
+  }
+
   function renderStaff() {
-    let h = `<tr><th>姓名</th><th>職級</th><th>本月班</th><th>${UNIT === '3AB' ? '支援2A' : '支援3AB'}</th><th>上月班</th><th>預假登記日</th><th></th></tr>`;
+    let h = `<tr><th>姓名</th><th>職級</th><th>本月班</th><th>${UNIT === '3AB' ? '支援2A' : '支援3AB'}</th><th>上月班</th><th>上月底已上天數</th><th>預假登記日</th><th></th></tr>`;
     S.staff.forEach((p, i) => {
       h += `<tr><td><input type="text" data-i="${i}" data-k="name" value="${esc(p.name)}"></td>
       <td><select data-i="${i}" data-k="level">${LEVELS.map((l) => `<option ${l === p.level ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
       <td><select data-i="${i}" data-k="shift">${['D', 'E', 'N'].map((l) => `<option ${l === p.shift ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
       <td><input type="checkbox" data-i="${i}" data-k="lendable" ${p.lendable ? 'checked' : ''}></td>
       <td><select data-i="${i}" data-k="prevShift">${['', 'D', 'E', 'N'].map((l) => `<option ${l === p.prevShift ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+      <td><input type="number" inputmode="numeric" min="0" max="31" step="1" data-i="${i}" data-k="prevStreak" value="${p.prevStreak == null ? '' : p.prevStreak}" style="width:56px" aria-label="上月底已上天數"><div class="small" style="white-space:nowrap">${prevRange(p.prevStreak)}</div></td>
       <td><input type="date" data-i="${i}" data-k="prebookAt" value="${p.prebookAt || ''}" style="width:130px"></td>
       <td><button data-del="${i}">刪</button></td></tr>`;
     });
@@ -206,6 +215,11 @@
       el.onchange = () => {
         const p = S.staff[el.dataset.i];
         p[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value;
+        if (el.dataset.k === 'prevStreak') {
+          if (el.value === '') delete p.prevStreak; else p.prevStreak = Math.min(31, Math.max(0, Math.floor(Number(el.value)) || 0));
+          save(); render(); return;
+        }
+        if (el.dataset.k === 'prevShift' || el.dataset.k === 'shift') { save(); render(false); return; }
         if (el.dataset.k === 'lendable') S.lendTouched = true; // 勾選過之後，沒勾的人就不會被借出（全都不勾＝不借出）
         save(); render(false);
       };
@@ -526,7 +540,7 @@
 
   $('month').onchange = (e) => {
     const [y, m] = e.target.value.split('-').map(Number);
-    if (y && m) { S.year = y; S.month = m; S.holidays = autoHolidays(); S.cells = {}; S.auto = {}; S.autoReport = null; S.prebook = {}; S.restManual = false; recalcRest(); save(); render(); }
+    if (y && m) { S.year = y; S.month = m; S.holidays = autoHolidays(); S.cells = {}; S.auto = {}; S.autoReport = null; S.prebook = {}; S.restManual = false; S.staff.forEach((p) => delete p.prevStreak); recalcRest(); save(); render(); } // 換月份後上月底天數要重填
   };
   $('holidays').onchange = (e) => {
     S.holidays = e.target.value.split(/[,，\s]+/).map(Number).filter((d) => d >= 1 && d <= nDays());

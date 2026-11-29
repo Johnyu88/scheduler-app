@@ -110,9 +110,9 @@
   <div class="card">
     <details>
       <summary>人員設定</summary>
-      <table class="staff" id="staffTable"></table>
+      <div style="overflow-x:auto"><table class="staff" id="staffTable"></table></div>
       <div class="row" style="margin-top:8px"><button id="addStaff">新增人員</button></div>
-      <div class="small">姓名請用代號（護士A）。「上月班別」用來檢查換班別時的交界休假。</div>
+      <div class="small">姓名請用代號（護士A）。<br>「上月底已上天數」：填到上月最後一天為止<b>連續</b>上班幾天（最後一天休息填 0），和月初合計最多連上 6 天。換月份後要重填。<br>「上月班」換班：D→E、E→N 可直接接；其他換班（含 N→D、N→E）月初至少休 1 天。</div>
     </details>
   </div>
 

@@ -44,6 +44,11 @@
   }
   const count = (arr, codes) => arr.filter((c) => codes.includes(c)).length;
 
+  // 跨月換班：D→E、E→N 可直接接；其他換班（N→D、N→E 依規定；D→N、E→D 沿用原規定）月初至少休 1 天。
+  // prevStreak＝上月底已連續上班天數；填 0 代表上月最後一天已休息，不必再休
+  const DIRECT = ['D>E', 'E>N'];
+  const restOnDay1 = (p) => !!(p.prevShift && p.prevShift !== p.shift && !DIRECT.includes(p.prevShift + '>' + p.shift) && p.prevStreak !== 0);
+
   function checkSchedule(input) {
     const { year, month, staff, cells, requiredRest } = input;
     const P = Object.assign({}, DEFAULTS, input.params || {});
@@ -81,8 +86,8 @@
         if (!SUPPORT_LEVELS.includes(p.level)) add('support-level', 'error', `${p.name} 是 ${p.level}，支援 2A 至少要 N2`, p.id, null);
         continue;
       }
-      // R3 上月班別不同，交界至少休 1 日
-      if (p.prevShift && p.prevShift !== p.shift && WORK.includes(r[0])) {
+      // R3 換班別的交界休假
+      if (restOnDay1(p) && (WORK.includes(r[0]) || isLend(r[0]) || r[0] === '8-5')) {
         add('boundary', 'error', `${p.name} 上月是 ${p.prevShift}、本月是 ${p.shift}，${month}/1 必須休假`, p.id, 1);
       }
       // R4 每 2 週至少 2 日例假（以 1–14、15–28 日為固定區間）
@@ -103,7 +108,7 @@
         if (WORK.includes(c) || isLend(c) || c === '8-5') {
           streak++;
           if (streak > P.maxConsecutive && !flagged) {
-            add('consecutive', 'error', `${p.name} 到 ${month}/${i + 1} 已連續上班 ${streak} 天，上限 ${P.maxConsecutive} 天`, p.id, i + 1);
+            add('consecutive', 'error', `${p.name} 到 ${month}/${i + 1} 已連續上班 ${streak} 天${p.prevStreak && streak > i + 1 ? `（含上月底 ${p.prevStreak} 天）` : ''}，上限 ${P.maxConsecutive} 天`, p.id, i + 1);
             flagged = true;
           }
         } else { streak = 0; flagged = false; }
@@ -182,5 +187,5 @@
     return issues;
   }
 
-  return { WORK, LEGAL_REST, MONTH_REST, SUPPORT_LEVELS, DEFAULTS, daysInMonth, dow, redDays, checkSchedule, LEND, LENDS, isLend, coverageNeed, checkPrebook };
+  return { restOnDay1, WORK, LEGAL_REST, MONTH_REST, SUPPORT_LEVELS, DEFAULTS, daysInMonth, dow, redDays, checkSchedule, LEND, LENDS, isLend, coverageNeed, checkPrebook };
 });

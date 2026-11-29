@@ -73,7 +73,7 @@
       fixedLi1: cnt(1, 14, (c) => c === '例'),
       fixedLi2: cnt(15, 28, (c) => c === '例'),
       fixedLegal28: cnt(1, 28, (c) => LEGAL.includes(c)),
-      blocked1: !!(p.prevShift && p.prevShift !== p.shift),
+      blocked1: R.restOnDay1(p),
       streak0: p.prevStreak || 0,
     };
   }
@@ -289,8 +289,8 @@
     sups.forEach((p) => { rows[p.id] = cells[p.id].slice(); supUsed[p.id] = rows[p.id].filter((c) => c === shift).length; });
     const gapDays = [];
     const supStreak = {};
-    sups.forEach((p) => (supStreak[p.id] = 0));
-    let lastDay = -2;
+    sups.forEach((p) => (supStreak[p.id] = p.prevStreak || 0));
+    let lastDay = -1; // 第 1 天接續上月底的天數
     for (const { i, short } of uncoveredDays) {
       for (let q = 0; q < short; q++) {
         const cand = sups.filter((p) => !cells[p.id][i] && rows[p.id][i] !== shift && supUsed[p.id] < P.supportMaxDays && (i === lastDay + 1 ? supStreak[p.id] + 1 : 1) <= P.maxConsecutive);
