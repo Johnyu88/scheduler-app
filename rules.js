@@ -44,9 +44,9 @@
   }
   const count = (arr, codes) => arr.filter((c) => codes.includes(c)).length;
 
-  // 跨月換班：D→E、E→N 可直接接；其他換班（N→D、N→E 依規定；D→N、E→D 沿用原規定）月初至少休 1 天。
+  // 跨月換班：D→E、E→N、D→N 可直接接；N→D、N→E、E→D 月初至少休 1 天。
   // prevStreak＝上月底已連續上班天數；填 0 代表上月最後一天已休息，不必再休
-  const DIRECT = ['D>E', 'E>N'];
+  const DIRECT = ['D>E', 'E>N', 'D>N'];
   const restOnDay1 = (p) => !!(p.prevShift && p.prevShift !== p.shift && !DIRECT.includes(p.prevShift + '>' + p.shift) && p.prevStreak !== 0);
 
   function checkSchedule(input) {
