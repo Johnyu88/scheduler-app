@@ -79,8 +79,13 @@
       const r = row(p);
       // R2 純白、純小夜、純大夜
       r.forEach((c, i) => {
-        if (WORK.includes(c) && c !== p.shift) add('pure-shift', 'error', `${p.name} ${month}/${i + 1} 排了 ${c}，本月班別應為 ${p.shift}`, p.id, i + 1);
+        if (WORK.includes(c) && c !== p.shift && c !== p.shift2) add('pure-shift', 'error', `${p.name} ${month}/${i + 1} 排了 ${c}，本月班別應為 ${p.shift}${p.shift2 ? '或' + p.shift2 : ''}`, p.id, i + 1);
       });
+      // 雙班別人員月內換班：D→E、E→N、D→N 可直接接；N→D、N→E、E→D 中間至少休 1 天
+      if (p.shift2) {
+        const BAD = ['N>D', 'N>E', 'E>D'];
+        for (let i = 1; i < r.length; i++) if (WORK.includes(r[i - 1]) && WORK.includes(r[i]) && BAD.includes(r[i - 1] + '>' + r[i])) add('shift-switch', 'error', `${p.name} ${month}/${i} ${r[i - 1]} 接 ${month}/${i + 1} ${r[i]}，中間至少要休息 1 天`, p.id, i + 1);
+      }
       // 支援人員（3AB 護理師）的例假、休息日由其所屬單位班表判斷，這裡只檢查班別與職級
       if (p.support) {
         if (!SUPPORT_LEVELS.includes(p.level)) add('support-level', 'error', `${p.name} 是 ${p.level}，支援 2A 至少要 N2`, p.id, null);

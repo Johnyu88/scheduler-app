@@ -63,12 +63,14 @@
   // 一位固定人員的限制條件
   function spec(ctx, p, row) {
     const { n, need } = ctx;
-    const fixedOff = row.map((c) => !!c && c !== p.shift && !isLend(c));
-    const forced = row.map((c) => c === p.shift || isLend(c));
+    const s2 = p.shift2 && p.shift2 !== p.shift ? p.shift2 : null;
+    const alt = row.map((c) => !!s2 && c === s2); // 第二班別：手工填的格子算上班，但不計入本班人數
+    const fixedOff = row.map((c) => !!c && c !== p.shift && !isLend(c) && !(s2 && c === s2));
+    const forced = row.map((c) => c === p.shift || isLend(c) || (!!s2 && c === s2));
     const cnt = (a, b, f) => { let t = 0; for (let d = a; d <= b && d <= n; d++) if (f(row[d - 1], d - 1)) t++; return t; };
     const fixedRest = cnt(1, n, (c) => REST_CODES.includes(c));
     return {
-      p, row, fixedOff, forced,
+      p, row, fixedOff, forced, alt,
       Rn: Math.max(0, (p.restDays != null ? p.restDays : need) - fixedRest), // 還需要系統安排的休息日數
       fixedLi1: cnt(1, 14, (c) => c === '例'),
       fixedLi2: cnt(15, 28, (c) => c === '例'),
@@ -155,7 +157,7 @@
     const supCap = sups.reduce((s, p) => s + Math.max(0, P.supportMaxDays - cells[p.id].filter((c) => c === shift).length), 0);
     const otherOff = opts.otherOff || new Array(n).fill(0);
 
-    const presentOf = (sp, off, i) => !sp.fixedOff[i] && !off[i];
+    const presentOf = (sp, off, i) => !sp.fixedOff[i] && !sp.alt[i] && !off[i];
     const incAt = (i) => ((ctx.incoming[shift] || [])[i] || 0);
     const outAt = (i) => ((ctx.out[shift] || [])[i] || 0);
     const ownAt = (i) => Math.max(0, R.coverageNeed(ctx.coverage, shift, ctx.year, ctx.month, i + 1, ctx.holidayList) - incAt(i));
@@ -368,6 +370,11 @@
       if (!ctx.incoming[p.shift]) ctx.incoming[p.shift] = new Array(n).fill(0);
       else ctx.incoming[p.shift] = ctx.incoming[p.shift].slice(0, n);
       rows[p.id].forEach((c, i) => { if (c === p.shift) ctx.incoming[p.shift][i] = (ctx.incoming[p.shift][i] || 0) + 1; });
+    });
+    // 雙班別人員手工填的第二班別：算進該班的已到位人數
+    staff.forEach((p) => {
+      if (p.extra || !p.shift2 || p.shift2 === p.shift || !WORK.includes(p.shift2)) return;
+      cells[p.id].forEach((c, i) => { if (c === p.shift2) { if (!ctx.incoming[p.shift2]) ctx.incoming[p.shift2] = new Array(n).fill(0); ctx.incoming[p.shift2][i] = (ctx.incoming[p.shift2][i] || 0) + 1; } });
     });
     let otherOff = new Array(n).fill(0);
     for (const shift of WORK) {

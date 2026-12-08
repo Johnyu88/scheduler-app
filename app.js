@@ -9,7 +9,7 @@
   const LEVELS = ['N', 'N1', 'N2', 'N3', 'N4'];
   const WD = ['日', '一', '二', '三', '四', '五', '六'];
   const BRUSHES = [
-    { code: '班', label: '上班', cls: 'D' }, { code: '例', label: '例', cls: 'rest' }, { code: '休息', label: '休息', cls: 'rest' },
+    { code: '班', label: '上班', cls: 'D' }, { code: 'D', label: 'D 白', cls: 'D' }, { code: 'E', label: 'E 小夜', cls: 'E' }, { code: 'N', label: 'N 大夜', cls: 'N' }, { code: '例', label: '例', cls: 'rest' }, { code: '休息', label: '休息', cls: 'rest' },
     { code: '休假', label: '休假', cls: 'leave' }, { code: '特休', label: '特休', cls: 'leave' }, { code: '補休', label: '補休', cls: 'rest' },
     { code: '國定', label: '國定', cls: 'rest' }, { code: '2A', label: '2A', cls: UNIT === '2A' ? 'D' : 'lend' }, { code: '3AB', label: '3AB', cls: UNIT === '3AB' ? 'D' : 'lend' }, { code: '公假', label: '公假', cls: 'leave' }, { code: '8-5', label: '8-5班', cls: 'adm' }, { code: '', label: '清除', cls: '' },
   ];
@@ -114,7 +114,7 @@
     h += '</tr>';
     S.staff.forEach((p) => {
       const r = rowOf(p.id);
-      h += `<tr><td class="name">${esc(p.name)}<div class="small">${p.level} ${p.shift}${p.support ? ' 支援' : ''}${p.lendable ? (UNIT === '3AB' ? ' 可支2A' : ' 可支3AB') : ''}${p.extra ? ' 特約' : ''}</div></td>`;
+      h += `<tr><td class="name">${esc(p.name)}<div class="small">${p.level} ${p.shift}${p.shift2 ? '/' + p.shift2 : ''}${p.support ? ' 支援' : ''}${p.lendable ? (UNIT === '3AB' ? ' 可支2A' : ' 可支3AB') : ''}${p.extra ? ' 特約' : ''}</div></td>`;
       for (let d = 1; d <= n; d++) {
         const w = R.dow(S.year, S.month, d);
         const c = r[d - 1];
@@ -182,7 +182,7 @@
     if (!issues.length) { el.innerHTML = '<div class="ok">目前沒有違反規則。</div>'; return; }
     const by = {};
     issues.forEach((i) => (by[i.rule] = (by[i.rule] || 0) + 1));
-    const names = { coverage: '每班人數', 'pure-shift': '班別混用', boundary: '換班別交界', biweekly: '每2週例假', fourweek: '每4週休息', consecutive: '連續上班',
+    const names = { coverage: '每班人數', 'pure-shift': '班別混用', 'shift-switch': '月內換班', boundary: '換班別交界', biweekly: '每2週例假', fourweek: '每4週休息', consecutive: '連續上班',
       'monthly-rest': '本月應休', 'support-level': '支援職級', 'prebook-deadline': '預假截止', 'prebook-weekend': '預假六日', 'prebook-total': '預假總數' };
     let h = `<div class="small">共 ${issues.length} 項：` + Object.keys(by).map((k) => `${names[k] || k} ${by[k]}`).join('、') + '</div>';
     h += issues.slice(0, 60).map((i) => `<div class="issue">${esc(i.msg)}</div>`).join('');
@@ -199,11 +199,12 @@
   }
 
   function renderStaff() {
-    let h = `<tr><th>姓名</th><th>職級</th><th>本月班</th><th>${UNIT === '3AB' ? '支援2A' : '支援3AB'}</th><th>上月班</th><th>上月底已上天數</th><th>預假登記日</th><th></th></tr>`;
+    let h = `<tr><th>姓名</th><th>職級</th><th>本月班</th><th>第二班別</th><th>${UNIT === '3AB' ? '支援2A' : '支援3AB'}</th><th>上月班</th><th>上月底已上天數</th><th>預假登記日</th><th></th></tr>`;
     S.staff.forEach((p, i) => {
       h += `<tr><td><input type="text" data-i="${i}" data-k="name" value="${esc(p.name)}"></td>
       <td><select data-i="${i}" data-k="level">${LEVELS.map((l) => `<option ${l === p.level ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
       <td><select data-i="${i}" data-k="shift">${['D', 'E', 'N'].map((l) => `<option ${l === p.shift ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+      <td><select data-i="${i}" data-k="shift2">${['', 'D', 'E', 'N'].filter((l) => l !== p.shift).map((l) => `<option value="${l}" ${l === (p.shift2 || '') ? 'selected' : ''}>${l || '無'}</option>`).join('')}</select></td>
       <td><input type="checkbox" data-i="${i}" data-k="lendable" ${p.lendable ? 'checked' : ''}></td>
       <td><select data-i="${i}" data-k="prevShift">${['', 'D', 'E', 'N'].map((l) => `<option ${l === p.prevShift ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
       <td><input type="number" inputmode="numeric" min="0" max="31" step="1" data-i="${i}" data-k="prevStreak" value="${p.prevStreak == null ? '' : p.prevStreak}" style="width:56px" aria-label="上月底已上天數"><div class="small" style="white-space:nowrap">${prevRange(p.prevStreak)}</div></td>
@@ -219,7 +220,9 @@
           if (el.value === '') delete p.prevStreak; else p.prevStreak = Math.min(31, Math.max(0, Math.floor(Number(el.value)) || 0));
           save(); render(); return;
         }
-        if (el.dataset.k === 'prevShift' || el.dataset.k === 'shift') { save(); render(false); return; }
+        if (el.dataset.k === 'shift' && p.shift2 === p.shift) delete p.shift2;
+        if (el.dataset.k === 'shift2' && !p.shift2) delete p.shift2;
+        if (el.dataset.k === 'prevShift' || el.dataset.k === 'shift' || el.dataset.k === 'shift2') { save(); render(false); return; }
         if (el.dataset.k === 'lendable') S.lendTouched = true; // 勾選過之後，沒勾的人就不會被借出（全都不勾＝不借出）
         save(); render(false);
       };
@@ -526,6 +529,12 @@
   };
   $('supportMax').onchange = (e) => { S.supportMax = Math.max(0, Number(e.target.value) || 0); save(); };
   $('autoRun').onclick = () => runAuto(false);
+  $('manualAdj').onclick = () => {
+    if (mode !== 'schedule') return;
+    brush = '班'; renderBrushes();
+    $('autoReport').innerHTML = '<b>手動調整</b>：先選上方畫筆（上班／D／E／N／休息…），再點班表格子修改。改過的格子變成手動，不會被下次自動排班覆蓋；紅色格子是違反規則的地方。';
+    $('grid').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
   $('autoClear').onclick = () => {
     S.staff.forEach((p) => {
       const a = S.auto[p.id] || [];
