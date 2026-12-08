@@ -119,7 +119,8 @@
         const w = R.dow(S.year, S.month, d);
         const c = r[d - 1];
         const isAuto = mode === 'schedule' && S.auto[p.id] && S.auto[p.id][d - 1];
-        h += `<td class="c ${codeClass(c)} ${w === 0 || w === 6 ? 'we' : ''} ${bad.has(p.id + ':' + d) ? 'bad' : ''} ${isAuto === 2 ? 'pre' : isAuto ? 'auto' : ''}" data-id="${p.id}" data-d="${d}">${c}</td>`;
+        const canc = mode === 'schedule' && ((S.cancelled || {})[p.id] || []).includes(d) && c === '休息'; // 取消支援後自動帶入的休息
+        h += `<td class="c ${codeClass(c)} ${canc ? 'cancel' : ''} ${w === 0 || w === 6 ? 'we' : ''} ${bad.has(p.id + ':' + d) ? 'bad' : ''} ${isAuto === 2 ? 'pre' : isAuto ? 'auto' : ''}" data-id="${p.id}" data-d="${d}">${canc ? 'OFF' : c}</td>`;
       }
       h += '</tr>';
     });
@@ -129,7 +130,7 @@
       for (let d = 1; d <= n; d++) {
         const w = R.dow(S.year, S.month, d);
         const on = p.days.includes(d);
-        h += `<td class="${on ? 'bor ' + p.shift : ''} ${w === 0 || w === 6 ? 'we' : ''}" style="${on ? 'background:#e8f0ff;font-weight:700' : ''}">${on ? p.shift : ''}</td>`;
+        h += `<td class="${on ? 'bor ' + p.shift : ''} ${w === 0 || w === 6 ? 'we' : ''}" style="${on ? 'background:#e8f0ff;font-weight:700;cursor:pointer' : ''}" ${on ? `data-bor="${p.id}:${d}:${p.shift}"` : ''}>${on ? p.shift : ''}</td>`;
       }
       h += '</tr>';
     });
@@ -146,15 +147,33 @@
       });
     }
     g.innerHTML = h;
+    g.querySelectorAll('td[data-bor]').forEach((td) => { td.onclick = () => { const [id, d, s] = td.dataset.bor.split(':'); cancelSupport(id, Number(d), s); }; });
     g.querySelectorAll('td.c').forEach((td) => {
       td.onclick = () => {
         const p = S.staff.find((x) => x.id === td.dataset.id);
         const r = rowOf(p.id);
+        if (S.cancelled && S.cancelled[p.id]) S.cancelled[p.id] = S.cancelled[p.id].filter((x) => x !== Number(td.dataset.d));
         r[td.dataset.d - 1] = brush === '班' || brush === UNIT ? p.shift : brush; // 本單位的畫筆＝在本單位上原班別；另一單位＝借調
         if (mode === 'schedule' && S.auto[p.id]) S.auto[p.id][td.dataset.d - 1] = false;
         save(); render();
       };
     });
+  }
+
+  // 取消支援：同時改對方（借出方）班表——那天的借調代碼改成休息（橘色 OFF），本單位該班該天的借入人數減 1
+  function cancelSupport(fromId, d, shift) {
+    const OKEY = UNIT === '3AB' ? 'miaoli-scheduler-2a-v1' : 'miaoli-scheduler-3ab-v1';
+    const O = loadOther();
+    if (!O || !O.cells || !O.cells[fromId]) return;
+    const who = (O.staff.find((x) => x.id === fromId) || {}).name || '';
+    if (!confirm(`取消 ${who} ${S.month}/${d} 的支援？\n對方單位那天會自動改成休息（橘色 OFF）。`)) return;
+    O.cells[fromId][d - 1] = '休息';
+    if (O.auto && O.auto[fromId]) O.auto[fromId][d - 1] = 0;
+    O.cancelled = O.cancelled || {};
+    O.cancelled[fromId] = (O.cancelled[fromId] || []).filter((x) => x !== d).concat(d);
+    try { localStorage.setItem(OKEY, JSON.stringify(O)); } catch (e) { alert('寫入對方單位失敗'); return; }
+    if (S.incoming && S.incoming[shift]) S.incoming[shift][d - 1] = Math.max(0, (S.incoming[shift][d - 1] || 0) - 1);
+    save(); render();
   }
 
   function renderRestStats() {

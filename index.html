@@ -40,6 +40,7 @@
   .lend { background:#e0f2f1; color:#00695c; font-weight:600; }
   .D { background:var(--D); } .E { background:var(--E); } .N { background:var(--N); }
   .rest { background:var(--R); } .leave { background:var(--L); }
+  .cancel { background:#ffd8a8 !important; color:#b45309; font-weight:700; box-shadow:inset 0 0 0 2px #f59e0b; }
   .bad { box-shadow:inset 0 0 0 2px var(--err); }
   .cnt.bad { color:var(--err); font-weight:700; box-shadow:none; background:#fde8e8; }
   .cnt.good { color:var(--ok); }
@@ -102,6 +103,7 @@
 
   <div class="card">
     <h2 id="gridTitle">班表</h2>
+    <div class="small" style="margin-bottom:6px">支援對方的藍色列：點一下可取消支援，對方單位那天自動改成 <b style="background:#ffd8a8;color:#b45309;padding:0 4px;border-radius:3px">橘色 OFF</b>（取消支援的休息）。</div>
     <div class="gridwrap"><table class="grid" id="grid"></table></div>
   </div>
 
